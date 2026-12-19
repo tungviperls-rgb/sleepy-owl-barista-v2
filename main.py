@@ -1,741 +1,512 @@
-"""Brewed to Perfection: a sleepy owl barista's first latte art.
+"""Brewed to Perfection v3: the sleepy owl barista, upside down.
 
-Pure-stdlib scene (no PIL, no network, deterministic). Drawn on a
-2048x2048 canvas with the bundled stdlib_draw toolkit and downsampled
-to a 1024x1024 entry.png.
+Pure-stdlib scene (no PIL, no assets, no network, deterministic).
+Drawn on a 2048x2048 canvas, downsampled to a 1024x1024 entry.png.
 
-The gag, readable at thumbnail size: a huge-headed owl who should be
-asleep at dawn is on his FIRST DAY behind the cafe counter -- one eye
-shut, the other barely open under a heavy lid, Zzz drifting up, head
-nodding -- while he pours steamed milk into an oversized foreground
-cup. His very first latte art is not a heart: it is a tiny sleeping
-owl face, closed eyes and all, mirroring its maker.
+The gag, readable at thumbnail size: it is 5am on his FIRST DAY, and
+the young owl barista has fallen asleep the owl way -- hanging upside
+down from his perch above the counter, eyes shut, Zzz drifting up --
+while one wing still pours steamed milk into the oversized cup below
+his head. His first latte art is not a heart: it is a crescent moon
+and stars, the night sky he would rather be sleeping under.
 """
 
 import math
 import os
-import sys
-
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import stdlib_draw as sd
+import struct
+import zlib
 
 W = H = 2048
 
 # ---------------------------------------------------------------- palette
-WALL_TOP = (46, 88, 92)
-WALL_BOT = (26, 54, 62)
-WALL_LINE = (34, 70, 76)
+WALL_TOP = (40, 34, 78)
+WALL_BOT = (116, 64, 76)
 WOOD_DARK = (92, 56, 34)
-WOOD = (138, 90, 52)
-WOOD_LIGHT = (176, 124, 74)
-WOOD_FRONT = (110, 68, 40)
+WOOD = (142, 92, 52)
+WOOD_LIGHT = (182, 128, 76)
 CREAM = (250, 238, 214)
 PAPER = (255, 248, 230)
-OWL_BROWN = (150, 102, 62)
-OWL_DARK = (104, 68, 40)
-OWL_DEEP = (74, 47, 28)
-OWL_BELLY = (243, 222, 182)
-FACE = (250, 234, 200)
+OWL = (156, 104, 62)
+OWL_DARK = (108, 70, 40)
+OWL_DEEP = (76, 48, 28)
+BELLY = (243, 222, 182)
+FACE = (252, 236, 202)
 INK = (43, 30, 22)
-APRON = (178, 62, 52)
-APRON_DARK = (140, 44, 40)
-TEAL = (38, 120, 122)
-TEAL_DARK = (26, 88, 92)
-RED = (196, 70, 56)
-GOLD = (232, 176, 84)
-COFFEE = (92, 54, 30)
-COFFEE_DARK = (66, 38, 20)
-FOAM = (252, 240, 214)
-METAL = (178, 188, 194)
-METAL_DARK = (110, 122, 130)
-CHALK = (238, 242, 232)
-BOARD = (42, 58, 54)
-DAWN_TOP = (255, 196, 128)
-DAWN_BOT = (255, 232, 186)
-MOON = (255, 244, 196)
-BLUSH = (238, 150, 128)
-SLEEP_BLUE = (176, 216, 240)
+APRON = (186, 64, 54)
+APRON_DARK = (144, 46, 42)
+TEAL = (36, 128, 130)
+TEAL_DARK = (24, 92, 98)
+GOLD = (236, 180, 84)
+ORANGE = (240, 146, 52)
+COFFEE = (96, 56, 30)
+COFFEE_DARK = (68, 40, 22)
+FOAM = (253, 242, 216)
+METAL = (186, 196, 202)
+METAL_DARK = (112, 124, 132)
+BOARD = (44, 60, 56)
+CHALK = (240, 244, 234)
+DAWN_TOP = (255, 188, 116)
+DAWN_BOT = (255, 234, 190)
+MOON = (255, 246, 200)
+BLUSH = (240, 152, 128)
+SLEEP_BLUE = (178, 218, 242)
+LEAF = (72, 140, 92)
+LEAF_DARK = (48, 106, 70)
 
 
-# ---------------------------------------------------------------- helpers
-def ell(cv, cx, cy, rx, ry, color, outline=None, ow=0):
-    cv.ellipse(int(cx), int(cy), int(rx), int(ry), color,
-               outline=outline, ow=int(ow))
+# ---------------------------------------------------------------- canvas
+class Canvas:
+    def __init__(self, w, h):
+        self.w, self.h = w, h
+        self.px = bytearray(w * h * 3)
+
+    def _span(self, y, x0, x1, color, alpha=255):
+        if y < 0 or y >= self.h:
+            return
+        x0 = max(0, x0)
+        x1 = min(self.w - 1, x1)
+        if x1 < x0:
+            return
+        i = (y * self.w + x0) * 3
+        n = x1 - x0 + 1
+        if alpha >= 255:
+            self.px[i:i + n * 3] = bytes(color) * n
+        else:
+            a = alpha / 255.0
+            r, g, b = color
+            for k in range(i, i + n * 3, 3):
+                self.px[k] = int(self.px[k] * (1 - a) + r * a)
+                self.px[k + 1] = int(self.px[k + 1] * (1 - a) + g * a)
+                self.px[k + 2] = int(self.px[k + 2] * (1 - a) + b * a)
+
+    def rect(self, x0, y0, x1, y1, color, alpha=255):
+        for y in range(int(y0), int(y1) + 1):
+            self._span(y, int(x0), int(x1), color, alpha)
+
+    def gradient(self, x0, y0, x1, y1, top, bot):
+        span = max(1, y1 - y0)
+        for y in range(int(y0), int(y1) + 1):
+            t = (y - y0) / span
+            c = tuple(int(top[i] + (bot[i] - top[i]) * t) for i in range(3))
+            self._span(y, int(x0), int(x1), c)
+
+    def ellipse(self, cx, cy, rx, ry, color, alpha=255):
+        cx, cy, rx, ry = int(cx), int(cy), int(rx), int(ry)
+        for y in range(cy - ry, cy + ry + 1):
+            t = (y - cy) / ry
+            if abs(t) > 1:
+                continue
+            dx = int(rx * math.sqrt(1 - t * t))
+            self._span(y, cx - dx, cx + dx, color, alpha)
+
+    def ring(self, cx, cy, rx, ry, thick, color, alpha=255):
+        self.ellipse(cx, cy, rx, ry, color, alpha)
+        # caller redraws the middle; kept simple on purpose
+
+    def rot_ellipse(self, cx, cy, rx, ry, deg, color, alpha=255):
+        a = math.radians(deg)
+        ca, sa = math.cos(a), math.sin(a)
+        ext = int(math.hypot(rx, ry)) + 2
+        for y in range(int(cy) - ext, int(cy) + ext + 1):
+            if y < 0 or y >= self.h:
+                continue
+            run = None
+            for x in range(int(cx) - ext, int(cx) + ext + 1):
+                dx, dy = x - cx, y - cy
+                u = (dx * ca + dy * sa) / rx
+                v = (-dx * sa + dy * ca) / ry
+                inside = u * u + v * v <= 1.0
+                if inside and run is None:
+                    run = x
+                elif not inside and run is not None:
+                    self._span(y, run, x - 1, color, alpha)
+                    run = None
+            if run is not None:
+                self._span(y, run, int(cx) + ext, color, alpha)
+
+    def polygon(self, pts, color, alpha=255):
+        ys = [p[1] for p in pts]
+        for y in range(int(min(ys)), int(max(ys)) + 1):
+            xs = []
+            n = len(pts)
+            for i in range(n):
+                x1, y1 = pts[i]
+                x2, y2 = pts[(i + 1) % n]
+                if y1 == y2:
+                    continue
+                if (y1 <= y < y2) or (y2 <= y < y1):
+                    xs.append(x1 + (y - y1) * (x2 - x1) / (y2 - y1))
+            xs.sort()
+            for i in range(0, len(xs) - 1, 2):
+                self._span(y, int(xs[i]), int(xs[i + 1]), color, alpha)
+
+    def line(self, x1, y1, x2, y2, thick, color, alpha=255):
+        steps = max(2, int(math.hypot(x2 - x1, y2 - y1) / 4))
+        r = max(1, thick // 2)
+        for i in range(steps + 1):
+            t = i / steps
+            self.ellipse(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t,
+                         r, r, color, alpha)
+
+    def arc(self, cx, cy, rx, ry, a0, a1, thick, color, alpha=255):
+        steps = max(8, int(abs(a1 - a0) * max(rx, ry) / 6))
+        for i in range(steps + 1):
+            a = a0 + (a1 - a0) * i / steps
+            self.ellipse(cx + rx * math.cos(a), cy + ry * math.sin(a),
+                         thick // 2, thick // 2, color, alpha)
+
+    def rrect(self, x0, y0, x1, y1, rad, color, alpha=255):
+        self.rect(x0 + rad, y0, x1 - rad, y1, color, alpha)
+        self.rect(x0, y0 + rad, x1, y1 - rad, color, alpha)
+        for cx, cy in ((x0 + rad, y0 + rad), (x1 - rad, y0 + rad),
+                       (x0 + rad, y1 - rad), (x1 - rad, y1 - rad)):
+            self.ellipse(cx, cy, rad, rad, color, alpha)
 
 
-def rot(cv, cx, cy, rx, ry, ang, color, outline=None, ow=0):
-    cv.rotated_ellipse(int(cx), int(cy), int(rx), int(ry), ang, color,
-                       outline=outline, ow=int(ow))
-
-
-def line(cv, x0, y0, x1, y1, color, width):
-    cv.thick_line(x0, y0, x1, y1, color, width)
-
-
-def arc(cv, cx, cy, rx, ry, a0, a1, color, width):
-    cv.arc(int(cx), int(cy), int(rx), int(ry), a0, a1, color, width)
-
-
-def poly(cv, pts, color):
-    cv.polygon([(float(x), float(y)) for x, y in pts], color)
-
-
-def rrect(cv, x0, y0, x1, y1, r, color, outline=None, ow=0):
-    cv.rounded_rect(int(x0), int(y0), int(x1), int(y1), int(r), color,
-                    outline=outline, ow=int(ow))
-
-
-# 5x7 bitmap font, only the glyphs this picture needs.
+# ---------------------------------------------------------------- 5x7 font
 FONT = {
-    "F": ["11111", "10000", "10000", "11110", "10000", "10000", "10000"],
-    "I": ["11111", "00100", "00100", "00100", "00100", "00100", "11111"],
-    "R": ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
-    "S": ["01111", "10000", "10000", "01110", "00001", "00001", "11110"],
-    "T": ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
-    "D": ["11100", "10010", "10001", "10001", "10001", "10010", "11100"],
-    "A": ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
-    "Y": ["10001", "10001", "01010", "00100", "00100", "00100", "00100"],
-    "Z": ["11111", "00001", "00010", "00100", "01000", "10000", "11111"],
-    "M": ["10001", "11011", "10101", "10101", "10001", "10001", "10001"],
-    "E": ["11111", "10000", "10000", "11110", "10000", "10000", "11111"],
-    "N": ["10001", "11001", "10101", "10011", "10001", "10001", "10001"],
-    "U": ["10001", "10001", "10001", "10001", "10001", "10001", "01110"],
-    " ": ["00000"] * 7,
+    "A": "01110 10001 10001 11111 10001 10001 10001",
+    "C": "01110 10001 10000 10000 10000 10001 01110",
+    "D": "11110 10001 10001 10001 10001 10001 11110",
+    "E": "11111 10000 10000 11110 10000 10000 11111",
+    "F": "11111 10000 10000 11110 10000 10000 10000",
+    "I": "01110 00100 00100 00100 00100 00100 01110",
+    "L": "10000 10000 10000 10000 10000 10000 11111",
+    "M": "10001 11011 10101 10101 10001 10001 10001",
+    "N": "10001 11001 10101 10011 10001 10001 10001",
+    "O": "01110 10001 10001 10001 10001 10001 01110",
+    "R": "11110 10001 10001 11110 10100 10010 10001",
+    "S": "01111 10000 10000 01110 00001 00001 11110",
+    "T": "11111 00100 00100 00100 00100 00100 00100",
+    "U": "10001 10001 10001 10001 10001 10001 01110",
+    "Y": "10001 10001 01010 00100 00100 00100 00100",
+    "Z": "11111 00001 00010 00100 01000 10000 11111",
+    " ": "00000 00000 00000 00000 00000 00000 00000",
 }
 
 
-def draw_text(cv, text, cx, cy, cell, color, shadow=None):
-    """Draw text centred on (cx, cy); cell = pixel size of one font cell."""
-    width = len(text) * 6 * cell - cell
-    x_start = cx - width / 2.0
-    y_start = cy - 7 * cell / 2.0
-    passes = [(shadow, cell * 0.45, cell * 0.45)] if shadow else []
-    passes.append((color, 0, 0))
-    for col, dx, dy in passes:
-        for i, ch in enumerate(text):
-            glyph = FONT[ch]
-            gx = x_start + i * 6 * cell + dx
-            for row_i, row in enumerate(glyph):
-                for col_i, bit in enumerate(row):
-                    if bit == "1":
-                        x = gx + col_i * cell
-                        y = y_start + row_i * cell + dy
-                        rrect(cv, x, y, x + cell, y + cell,
-                              max(2, cell // 3), col)
+def text(cv, s, cx, cy, scale, color):
+    w = len(s) * 6 * scale - scale
+    x = int(cx - w / 2)
+    y = int(cy - 7 * scale / 2)
+    for ch in s.upper():
+        rows = FONT.get(ch, FONT[" "]).split()
+        for r, row in enumerate(rows):
+            for c, bit in enumerate(row):
+                if bit == "1":
+                    cv.rect(x + c * scale, y + r * scale,
+                            x + (c + 1) * scale - 1, y + (r + 1) * scale - 1,
+                            color)
+        x += 6 * scale
 
 
-def bean(cv, cx, cy, ang, s=1.0):
-    rot(cv, cx, cy, 30 * s, 20 * s, ang, (96, 58, 34),
-        outline=(64, 38, 20), ow=4)
-    th = math.radians(ang)
-    dx, dy = math.cos(th) * 22 * s, math.sin(th) * 22 * s
-    line(cv, cx - dx, cy - dy, cx + dx, cy + dy, (60, 36, 18), 6 * s)
+def star(cv, cx, cy, r, color):
+    cv.polygon([(cx, cy - r), (cx + r * 0.28, cy - r * 0.28),
+                (cx + r, cy), (cx + r * 0.28, cy + r * 0.28),
+                (cx, cy + r), (cx - r * 0.28, cy + r * 0.28),
+                (cx - r, cy), (cx - r * 0.28, cy - r * 0.28)], color)
 
 
-def cup_on_shelf(cv, cx, cy, color, s=1.0):
-    poly(cv, [(cx - 52 * s, cy - 40 * s), (cx + 52 * s, cy - 40 * s),
-              (cx + 40 * s, cy + 42 * s), (cx - 40 * s, cy + 42 * s)], color)
-    ell(cv, cx, cy - 40 * s, 52 * s, 13 * s, sd.tint(color, 0.25))
-    arc(cv, cx + 62 * s, cy, 26 * s, 30 * s, -70, 70, color, 13 * s)
-
-
-def jar(cv, cx, cy, w, h, fill, lid):
-    rrect(cv, cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2, 22, fill,
-          outline=sd.shade(fill, 0.72), ow=6)
-    rrect(cv, cx - w / 2 - 6, cy - h / 2 - 30, cx + w / 2 + 6,
-          cy - h / 2 + 8, 14, lid)
-    ell(cv, cx - w * 0.22, cy - h * 0.12, w * 0.10, h * 0.26,
-        sd.tint(fill, 0.45))
+def bean(cv, cx, cy, deg):
+    cv.rot_ellipse(cx, cy, 34, 24, deg, COFFEE_DARK)
+    a = math.radians(deg)
+    cv.line(cx - 26 * math.cos(a), cy - 26 * math.sin(a),
+            cx + 26 * math.cos(a), cy + 26 * math.sin(a), 7, COFFEE)
 
 
 # ---------------------------------------------------------------- scene
-def draw_background(cv):
-    stops = [(0.0, WALL_TOP), (0.55, (36, 72, 78)), (1.0, WALL_BOT)]
-    sd.vgrad(cv, 0, 0, W, 1500, stops)
-    # subtle brick courses on the cafe wall
-    for y in range(90, 1480, 92):
-        line(cv, 0, y, W, y, WALL_LINE, 5)
-    rng = sd.LCG(4242)
-    for row, y in enumerate(range(90, 1480, 92)):
-        off = 130 if row % 2 else 0
-        for x in range(off, W, 260):
-            line(cv, x, y, x, y + 92, WALL_LINE, 5)
-    sd.speckle(cv, 0, 0, W, 1500, 5200,
-               [(52, 96, 100), (30, 62, 70), (62, 106, 106)],
-               seed=11, rmin=1, rmax=3)
-    del rng
+def draw(cv):
+    # wall + floor glow
+    cv.gradient(0, 0, W - 1, H - 1, WALL_TOP, WALL_BOT)
+    for i in range(9):  # soft dawn glow behind the owl
+        cv.ellipse(1024, 980, 900 - i * 70, 820 - i * 64,
+                   (255, 190, 120), alpha=10)
 
-    # --- arched dawn window, left: the sun is barely up, moon still out
-    ell(cv, 318, 330, 252, 252, WOOD_DARK)
-    cv.rect(66, 330, 570, 1010, WOOD_DARK)
-    ell(cv, 318, 330, 218, 218, DAWN_TOP)
-    sd.vgrad(cv, 100, 330, 536, 976,
-             [(0.0, DAWN_TOP), (0.6, (255, 214, 152)), (1.0, DAWN_BOT)])
-    # rising sun + hills + rooftops outside
-    sd.radial_glow(cv, 318, 880, 300, 240, (255, 224, 150),
-                   lambda y: sd.vgrad_color(
-                       [(0.0, DAWN_TOP), (1.0, DAWN_BOT)], y, 330, 976),
-                   inner=0.25, outer=1.0)
-    ell(cv, 318, 905, 118, 118, (255, 238, 180))
-    ell(cv, 190, 1010, 260, 130, (120, 96, 92))
-    ell(cv, 470, 1030, 280, 150, (96, 76, 84))
-    poly(cv, [(120, 976), (210, 900), (300, 976)], (84, 64, 76))
-    poly(cv, [(330, 976), (440, 884), (536, 976)], (74, 58, 72))
-    for wx, wy in [(196, 940), (430, 936), (468, 952)]:
-        rrect(cv, wx, wy, wx + 26, wy + 34, 5, (255, 220, 130))
-    # crescent moon: an owl should still be asleep
-    ell(cv, 452, 268, 62, 62, MOON)
-    ell(cv, 484, 248, 54, 54, DAWN_TOP)
-    sd.sparkle(cv, 176, 238, 20, (255, 246, 210))
-    sd.sparkle(cv, 268, 168, 14, (255, 246, 210))
-    # window mullions + sill + plant
-    line(cv, 318, 118, 318, 976, WOOD_DARK, 26)
-    line(cv, 100, 560, 536, 560, WOOD_DARK, 24)
-    rrect(cv, 44, 976, 592, 1032, 16, WOOD, outline=WOOD_DARK, ow=6)
-    poly(cv, [(452, 976), (540, 976), (524, 892), (468, 892)], RED)
-    for ang in (-50, -25, 0, 25, 50):
-        th = math.radians(ang - 90)
-        rot(cv, 496 + math.cos(th) * 52, 880 + math.sin(th) * 52,
-            44, 17, ang - 90, (74, 140, 84))
+    # arched dawn window, left
+    cv.rrect(96, 150, 560, 940, 220, WOOD_DARK)
+    cv.rrect(128, 182, 528, 908, 196, DAWN_BOT)
+    cv.gradient(128, 182, 528, 908, (168, 150, 205), DAWN_TOP)
+    cv.ellipse(430, 330, 74, 74, MOON)               # fading moon
+    cv.ellipse(468, 308, 66, 66, (190, 160, 198))
+    cv.ellipse(300, 760, 250, 120, (255, 170, 110))  # rising sun
+    cv.ellipse(300, 760, 170, 84, (255, 205, 140))
+    for sx, sy in ((210, 300), (300, 240), (250, 430), (460, 520)):
+        star(cv, sx, sy, 18, PAPER)
+    cv.rect(312, 182, 344, 908, WOOD_DARK)
+    cv.rect(128, 540, 528, 572, WOOD_DARK)
+    cv.rect(76, 928, 580, 972, WOOD)
+    # plant on the sill
+    cv.polygon([(180, 928), (300, 928), (282, 850), (198, 850)], TEAL)
+    for dx, dy, deg in ((-40, -70, -35), (0, -95, 0), (42, -70, 35)):
+        cv.rot_ellipse(240 + dx, 850 + dy, 26, 62, deg, LEAF)
 
-    # --- chalk menu board, top right
-    rrect(cv, 1470, 120, 1996, 560, 26, WOOD_DARK)
-    rrect(cv, 1500, 150, 1966, 530, 18, BOARD)
-    draw_text(cv, "MENU", 1733, 232, 15, CHALK)
-    line(cv, 1580, 300, 1886, 300, GOLD, 8)
-    rng = sd.LCG(99)
-    for i, y in enumerate(range(348, 510, 54)):
-        x = 1560
-        while x < 1790:
-            seg = rng.randint(46, 96)
-            line(cv, x, y, min(x + seg, 1810), y, (206, 218, 206), 11)
-            x += seg + 34
-        for dx in range(0, 90, 30):
-            ell(cv, 1852 + dx, y, 7, 7, (206, 218, 206))
-        del i
-    # chalk cup doodle
-    arc(cv, 1608, 478, 34, 26, 0, 180, CHALK, 8)
-    line(cv, 1574, 478, 1642, 478, CHALK, 8)
+    # shelves with jars and mugs, right
+    for sy in (300, 560):
+        cv.rect(1520, sy, 1980, sy + 30, WOOD)
+        cv.rect(1520, sy + 30, 1980, sy + 44, WOOD_DARK)
+    for i, (jx, jc) in enumerate(((1580, GOLD), (1700, TEAL), (1820, APRON))):
+        cv.rrect(jx, 176, jx + 92, 300, 16, jc)
+        cv.rect(jx + 8, 158, jx + 84, 182, WOOD_DARK)
+        cv.ellipse(jx + 46, 238, 26, 30, PAPER, alpha=200)
+    for i, mc in enumerate((CREAM, TEAL, GOLD, APRON)):
+        mx = 1560 + i * 112
+        cv.rrect(mx, 462, mx + 78, 560, 12, mc)
+        cv.arc(mx + 92, 512, 26, 34, -1.3, 1.3, 14, mc)
 
-    # --- wall clock: five in the morning
-    ell(cv, 1276, 300, 138, 138, WOOD_DARK)
-    ell(cv, 1276, 300, 118, 118, PAPER)
-    for k in range(12):
-        a = math.radians(k * 30)
-        r0 = 92 if k % 3 else 82
-        line(cv, 1276 + math.sin(a) * r0, 300 - math.cos(a) * r0,
-             1276 + math.sin(a) * 104, 300 - math.cos(a) * 104, INK, 9)
-    line(cv, 1276, 300, 1276 + 58, 300 + 66, INK, 17)   # hour near 5
-    line(cv, 1276, 300, 1276 + 16, 300 - 92, RED, 12)   # minute ~1
-    ell(cv, 1276, 300, 17, 17, INK)
+    # chalk menu board, right
+    cv.rrect(1500, 700, 1990, 1160, 24, WOOD_DARK)
+    cv.rrect(1532, 732, 1958, 1128, 16, BOARD)
+    text(cv, "MENU", 1745, 800, 11, CHALK)
+    cv.line(1600, 856, 1890, 856, 6, CHALK)
+    text(cv, "LATTE", 1745, 930, 9, CHALK)
+    text(cv, "MOON", 1745, 1030, 9, GOLD)
+    star(cv, 1608, 1030, 22, GOLD)
+    star(cv, 1882, 1030, 22, GOLD)
 
-    # --- shelf with cups and jars, right of the window
-    rrect(cv, 1300, 640, 2006, 682, 12, WOOD, outline=WOOD_DARK, ow=6)
-    cup_on_shelf(cv, 1396, 596, TEAL)
-    cup_on_shelf(cv, 1548, 596, RED)
-    cup_on_shelf(cv, 1700, 596, GOLD)
-    jar(cv, 1862, 566, 104, 132, (120, 76, 44), WOOD_DARK)
-    jar(cv, 1966, 578, 76, 108, (226, 214, 190), TEAL_DARK)
-    # hanging mugs under the shelf
-    for mx, mc in [(1408, GOLD), (1560, TEAL), (1712, RED)]:
-        line(cv, mx, 682, mx, 716, METAL_DARK, 8)
-        cup_on_shelf(cv, mx, 762, mc, 0.82)
-
-    # --- string lights across the top
-    for i in range(9):
-        t = i / 8.0
-        x = 90 + t * (W - 180)
-        y = 66 + math.sin(t * math.pi) * 96
+    # string lights across the top
+    for i in range(13):
+        t = i / 12
+        x = 60 + t * 1930
+        y = 66 + 120 * math.sin(t * math.pi)
         if i:
-            pt = (i - 1) / 8.0
-            line(cv, 90 + pt * (W - 180), 66 + math.sin(pt * math.pi) * 96,
-                 x, y, (30, 44, 48), 7)
-        line(cv, x, y, x, y + 30, (30, 44, 48), 7)
-        sd.radial_glow(cv, int(x), int(y + 58), 92, 92, (255, 214, 140),
-                       lambda yy: sd.vgrad_color(stops, yy, 0, 1500),
-                       inner=0.12, outer=1.0)
-        ell(cv, x, y + 58, 25, 31, (255, 226, 160), outline=GOLD, ow=5)
+            pt = (i - 1) / 12
+            cv.line(60 + pt * 1930, 66 + 120 * math.sin(pt * math.pi),
+                    x, y, 6, INK)
+        cv.ellipse(x, y + 34, 30, 38, (255, 214, 130), alpha=70)
+        cv.ellipse(x, y + 30, 17, 23, (255, 224, 150))
 
-    # --- two pendant lamps
-    for lx in (700, 1120):
-        line(cv, lx, 0, lx, 150, INK, 10)
-        sd.radial_glow(cv, lx, 300, 330, 300, (255, 206, 128),
-                       lambda yy: sd.vgrad_color(stops, yy, 0, 1500),
-                       inner=0.08, outer=1.0)
-        poly(cv, [(lx - 118, 252), (lx + 118, 252), (lx + 52, 146),
-                  (lx - 52, 146)], TEAL_DARK)
-        ell(cv, lx, 252, 118, 26, TEAL)
-        ell(cv, lx, 282, 40, 40, (255, 230, 170))
+    # perch branch across the cafe
+    cv.line(120, 392, 1960, 318, 54, WOOD_DARK)
+    cv.line(120, 378, 1960, 304, 20, WOOD)
+    cv.line(420, 372, 300, 268, 26, WOOD_DARK)
+    cv.line(1660, 330, 1790, 232, 24, WOOD_DARK)
+    for lx, ly, deg in ((270, 240, -40), (330, 220, 15), (1820, 205, 40),
+                        (1760, 190, -15), (150, 350, -60)):
+        cv.rot_ellipse(lx, ly, 30, 70, deg, LEAF)
+        cv.rot_ellipse(lx, ly, 16, 48, deg, LEAF_DARK)
 
+    # his cap, hung on the branch while he sleeps
+    cv.ellipse(430, 452, 120, 74, TEAL)
+    cv.rect(310, 440, 550, 478, TEAL_DARK)
+    cv.ellipse(560, 486, 96, 26, TEAL_DARK)
+    cv.ellipse(430, 392, 26, 20, GOLD)
 
-def draw_espresso_machine(cv):
-    """Chunky machine at the right end of the counter, behind the cup."""
-    x0, y0, x1, y1 = 1620, 900, 2024, 1408
-    rrect(cv, x0, y0, x1, y1, 44, METAL, outline=METAL_DARK, ow=10)
-    rrect(cv, x0 + 26, y0 + 30, x1 - 26, y0 + 150, 30, sd.tint(METAL, 0.3))
-    # cups warming on top
-    cup_on_shelf(cv, 1736, 856, CREAM, 0.9)
-    cup_on_shelf(cv, 1888, 856, TEAL, 0.9)
-    # pressure gauge
-    ell(cv, 1760, 1128, 62, 62, PAPER, outline=METAL_DARK, ow=9)
-    line(cv, 1760, 1128, 1796, 1092, RED, 11)
-    ell(cv, 1760, 1128, 11, 11, INK)
-    # buttons + lights
-    for i, bc in enumerate([RED, GOLD, TEAL]):
-        ell(cv, 1896 + i * 56, 1108, 19, 19, bc, outline=METAL_DARK, ow=5)
-    # group head, portafilter, twin spouts, espresso stream
-    rrect(cv, 1688, 1216, 1852, 1296, 20, METAL_DARK)
-    line(cv, 1852, 1256, 1988, 1210, WOOD_DARK, 34)
-    ell(cv, 1996, 1208, 30, 30, WOOD_DARK)
-    for sx in (1736, 1804):
-        line(cv, sx, 1296, sx - 8, 1340, METAL_DARK, 18)
-        line(cv, sx - 8, 1340, sx - 8, 1396, COFFEE, 9)
-    # steam wand + knob
-    ell(cv, 1662, 1176, 30, 30, RED, outline=METAL_DARK, ow=6)
-    sd.bezier(cv, (1650, 1200), (1586, 1290), (1600, 1360), (1572, 1418),
-              METAL_DARK, 16)
-    # drip tray
-    rrect(cv, x0 + 18, 1396, x1 - 18, 1436, 14, METAL_DARK)
-    for tx in range(x0 + 60, x1 - 40, 52):
-        line(cv, tx, 1404, tx, 1428, METAL, 10)
-
-
-def draw_owl_body(cv):
-    """Body + apron behind the counter; head drawn separately."""
-    # torso
-    cv.grad_ellipse(880, 1330, 400, 430, OWL_BROWN, OWL_DARK,
-                    outline=OWL_DEEP, ow=10)
-    # belly
-    ell(cv, 880, 1400, 262, 320, OWL_BELLY)
-    # apron over the belly
-    poly(cv, [(700, 1130), (1060, 1130), (1130, 1620), (630, 1620)], APRON)
-    poly(cv, [(700, 1130), (1060, 1130), (1078, 1300), (682, 1300)],
-         sd.tint(APRON, 0.10))
-    line(cv, 700, 1130, 640, 1620, APRON_DARK, 14)
-    line(cv, 1060, 1130, 1120, 1620, APRON_DARK, 14)
-    # apron straps + pocket with a spoon and a pencil
-    line(cv, 742, 1136, 800, 1010, APRON_DARK, 30)
-    line(cv, 1018, 1136, 960, 1010, APRON_DARK, 30)
-    rrect(cv, 790, 1336, 972, 1470, 22, APRON_DARK)
-    rrect(cv, 806, 1352, 956, 1454, 16, sd.shade(APRON, 0.88))
-    line(cv, 856, 1352, 840, 1288, METAL, 15)
-    ell(cv, 838, 1272, 24, 32, METAL, outline=METAL_DARK, ow=5)
-    line(cv, 916, 1352, 932, 1286, GOLD, 17)
-    poly(cv, [(924, 1286), (940, 1286), (932, 1258)], INK)
-    # feather scallops on the chest above the apron
-    for row, yy in enumerate(range(1052, 1140, 44)):
-        for xx in range(742 + (row % 2) * 44, 1030, 88):
-            arc(cv, xx, yy, 40, 30, 15, 165, OWL_DARK, 9)
-    # red bow tie at the throat
-    poly(cv, [(880, 1052), (772, 998), (772, 1106)], RED)
-    poly(cv, [(880, 1052), (988, 998), (988, 1106)], RED)
-    ell(cv, 880, 1052, 34, 34, sd.shade(RED, 0.78))
-
-
-def draw_owl_head(cv):
-    """The star: huge nodding head, one eye shut, one eye barely open."""
-    hx, hy = 862, 688
-    # droopy ear tufts (asymmetric: he is nodding off)
-    poly(cv, [(560, 470), (452, 250), (700, 356)], OWL_DARK)
-    poly(cv, [(1150, 452), (1296, 292), (1036, 344)], OWL_DARK)
-    poly(cv, [(566, 452), (500, 308), (668, 368)], OWL_BROWN)
-    poly(cv, [(1140, 436), (1236, 330), (1052, 356)], OWL_BROWN)
-    # head with gradient + fur edge
-    cv.grad_ellipse(hx, hy, 438, 408, (172, 122, 76), OWL_DARK,
-                    outline=OWL_DEEP, ow=12)
-    sd.fur_tufts(cv, hx, hy, 438, 408, [OWL_DARK, OWL_BROWN], 64, 44,
-                 seed=7, width=11)
-    # speckled feather markings on the crown
-    rng = sd.LCG(31337)
-    for _ in range(90):
-        a = rng.uniform(math.pi * 1.08, math.pi * 1.92)
-        r = rng.uniform(0.55, 0.92)
-        x = hx + math.cos(a) * 438 * r
-        y = hy + math.sin(a) * 408 * r
-        arc(cv, x, y, 26, 18, 15, 165, OWL_DARK, 8)
-    # heart-shaped facial discs
-    ell(cv, hx - 196, hy + 6, 218, 248, FACE)
-    ell(cv, hx + 196, hy + 6, 218, 248, FACE)
-    ell(cv, hx, hy + 150, 240, 190, FACE)
-    ell(cv, hx - 196, hy + 6, 218, 248, FACE)
-    ell(cv, hx + 196, hy + 6, 218, 248, FACE)
-    # brow ridges sloping down toward the middle (sleepy + worried)
-    line(cv, hx - 360, hy - 196, hx - 70, hy - 128, OWL_DEEP, 30)
-    line(cv, hx + 360, hy - 214, hx + 70, hy - 140, OWL_DEEP, 30)
-
-    # LEFT eye: fully shut, a heavy curved lid with lashes
-    ell(cv, hx - 196, hy + 2, 128, 128, (255, 252, 244))
-    arc(cv, hx - 196, hy - 26, 118, 104, 18, 162, INK, 26)
-    for lx, ly, ang in [(-292, 44, 40), (-196, 76, 90), (-100, 44, 140)]:
-        th = math.radians(ang)
-        line(cv, hx + lx, hy + ly,
-             hx + lx + math.cos(th) * 44, hy + ly + math.sin(th) * 44,
-             INK, 15)
-    # RIGHT eye: lid at 80%, a sliver of pupil peeking out underneath
-    ell(cv, hx + 196, hy + 2, 128, 128, (255, 252, 244))
-    ell(cv, hx + 196, hy + 58, 52, 52, (70, 42, 24))
-    ell(cv, hx + 196, hy + 66, 30, 30, INK)
-    ell(cv, hx + 182, hy + 52, 11, 11, PAPER)
-    # heavy lid slab covering most of the eye, straight sleepy edge
-    poly(cv, [(hx + 66, hy - 118), (hx + 326, hy - 118),
-              (hx + 326, hy + 26), (hx + 66, hy + 52)], OWL_BROWN)
-    ell(cv, hx + 196, hy - 118, 130, 62, OWL_BROWN)
-    line(cv, hx + 66, hy + 50, hx + 326, hy + 24, INK, 22)
-    for lx in (110, 196, 282):
-        line(cv, hx + lx, hy + 40 - (lx - 110) * 0.12,
-             hx + lx - 10, hy + 84 - (lx - 110) * 0.12, INK, 14)
-    # dark eye bags under both eyes -- he has not slept
-    arc(cv, hx - 196, hy + 96, 104, 62, 25, 155, (196, 150, 116), 20)
-    arc(cv, hx + 196, hy + 108, 104, 62, 25, 155, (196, 150, 116), 20)
-    arc(cv, hx - 196, hy + 126, 84, 50, 30, 150, (210, 168, 132), 14)
-    arc(cv, hx + 196, hy + 138, 84, 50, 30, 150, (210, 168, 132), 14)
-
-    # yawning beak: open oval with tongue, below and between the eyes
-    ell(cv, hx + 6, hy + 216, 86, 74, (96, 44, 34), outline=GOLD, ow=16)
-    ell(cv, hx + 6, hy + 248, 52, 36, (232, 120, 116))
-    poly(cv, [(hx - 66, hy + 168), (hx + 78, hy + 168), (hx + 6, hy + 226)],
-         GOLD)
-    # blush
-    sd.radial_glow(cv, hx - 330, hy + 190, 96, 66, BLUSH,
-                   lambda y: FACE, inner=0.2, outer=1.0)
-    sd.radial_glow(cv, hx + 338, hy + 176, 96, 66, BLUSH,
-                   lambda y: FACE, inner=0.2, outer=1.0)
-
-    # barista cap sliding sideways as he nods
-    rot(cv, hx - 60, hy - 368, 300, 118, -13, TEAL, outline=TEAL_DARK, ow=10)
-    rot(cv, hx - 60, hy - 398, 210, 84, -13, sd.tint(TEAL, 0.18))
-    rot(cv, hx + 196, hy - 300, 168, 40, -13, TEAL_DARK)
-    ell(cv, hx - 300, hy - 442, 44, 44, GOLD, outline=sd.shade(GOLD, 0.7),
-        ow=6)
-    # nodding motion arcs
-    arc(cv, hx - 492, hy - 120, 90, 190, 120, 225, SLEEP_BLUE, 17)
-    arc(cv, hx - 556, hy - 120, 90, 250, 128, 218, SLEEP_BLUE, 14)
-
-
-def draw_zzz(cv):
-    """Three Z's drifting up-right, growing as they float away."""
-    for cx, cy, cell, col in [(1330, 640, 17, SLEEP_BLUE),
-                               (1428, 500, 24, (196, 228, 248)),
-                               (1552, 330, 33, PAPER)]:
-        draw_text(cv, "Z", cx, cy, cell, col, shadow=(26, 54, 62))
-
-
-def draw_counter(cv):
-    # counter top with perspective, then the wooden front
-    poly(cv, [(0, 1408), (W, 1408), (W, 1546), (0, 1546)], WOOD_LIGHT)
-    poly(cv, [(0, 1408), (W, 1408), (W, 1444), (0, 1444)],
-         sd.tint(WOOD_LIGHT, 0.22))
-    cv.grad_rect(0, 1546, W, H, WOOD_FRONT, WOOD_DARK)
-    # wood grain on the top
-    rng = sd.LCG(2024)
-    for _ in range(46):
-        y = rng.randint(1420, 1534)
-        x = rng.randint(0, 1500)
-        ln = rng.randint(220, 520)
-        sd.bezier(cv, (x, y), (x + ln * 0.3, y + rng.randint(-7, 7)),
-                  (x + ln * 0.7, y + rng.randint(-7, 7)), (x + ln, y),
-                  sd.shade(WOOD_LIGHT, 0.82), 6)
-    # front panels + vertical grain
-    for px in range(120, W, 470):
-        rrect(cv, px, 1640, px + 360, 1960, 26, sd.shade(WOOD_FRONT, 0.9),
-              outline=WOOD_DARK, ow=9)
-    for _ in range(70):
-        x = rng.randint(10, W - 10)
-        y = rng.randint(1560, 1900)
-        line(cv, x, y, x + rng.randint(-14, 14), y + rng.randint(70, 160),
-             sd.shade(WOOD_FRONT, 0.8), 6)
-    line(cv, 0, 1546, W, 1546, WOOD_DARK, 12)
-
-
-def draw_left_wing_and_alarm(cv):
-    """Left wing propping up his cheek; a ringing alarm clock beside him."""
-    # wing from shoulder up to the cheek, feather lines along it
-    rot(cv, 470, 1120, 120, 330, 24, OWL_BROWN, outline=OWL_DEEP, ow=9)
-    rot(cv, 492, 1096, 82, 270, 24, sd.tint(OWL_BROWN, 0.12))
-    for i in range(5):
-        t = i / 4.0
-        x = 430 + t * 110
-        y = 1330 - t * 430
-        arc(cv, x, y, 62, 44, 200, 330, OWL_DARK, 10)
-    # wing-tip feathers splayed against the cheek
-    for ang in (-64, -38, -12, 14):
-        th = math.radians(ang)
-        line(cv, 548, 902, 548 + math.cos(th) * 118,
-             902 + math.sin(th) * 118, OWL_DARK, 30)
-    ell(cv, 548, 902, 62, 62, OWL_BROWN)
-
-    # alarm clock on the counter, bells ringing -- it is 5 AM
-    sd.soft_shadow(cv, 296, 1496, 150, 34, 16, 10, (60, 36, 20), 0.4,
-                   lambda y: WOOD_LIGHT)
-    for bx, bang in [(196, -38), (396, 38)]:
-        rot(cv, bx, 1252, 74, 46, bang, GOLD, outline=sd.shade(GOLD, 0.68),
-            ow=7)
-        line(cv, 296, 1306, bx, 1266, METAL_DARK, 16)
-    ell(cv, 296, 1388, 148, 148, RED, outline=sd.shade(RED, 0.68), ow=10)
-    ell(cv, 296, 1388, 118, 118, PAPER)
-    for k in range(12):
-        a = math.radians(k * 30)
-        line(cv, 296 + math.sin(a) * 92, 1388 - math.cos(a) * 92,
-             296 + math.sin(a) * 106, 1388 - math.cos(a) * 106, INK, 9)
-    line(cv, 296, 1388, 296 + 52, 1388 + 60, INK, 16)
-    line(cv, 296, 1388, 296, 1388 - 88, INK, 12)
-    ell(cv, 296, 1388, 15, 15, RED)
-    line(cv, 226, 1512, 196, 1562, METAL_DARK, 18)
-    line(cv, 366, 1512, 396, 1562, METAL_DARK, 18)
-    # ringing motion arcs
-    arc(cv, 128, 1300, 52, 92, 110, 240, GOLD, 14)
-    arc(cv, 464, 1300, 52, 92, -60, 70, GOLD, 14)
-
-
-def draw_big_cup(cv):
-    """Oversized foreground cup; the latte art is a sleeping owl face."""
-    cx, top_y = 1408, 1566
-    sd.soft_shadow(cv, cx, 1906, 470, 74, 26, 16, (52, 32, 18), 0.45,
-                   lambda y: sd.mix(WOOD_FRONT, WOOD_DARK, 0.4))
-    # saucer
-    ell(cv, cx, 1888, 492, 104, sd.shade(CREAM, 0.82), outline=TEAL_DARK,
-        ow=8)
-    ell(cv, cx, 1872, 492, 100, CREAM)
-    ell(cv, cx, 1872, 330, 64, sd.shade(CREAM, 0.9))
-    # cup body (big trapezoid with a belly curve)
-    poly(cv, [(cx - 392, top_y), (cx + 392, top_y), (cx + 316, 1846),
-              (cx - 316, 1846)], CREAM)
-    ell(cv, cx, 1846, 316, 66, CREAM)
-    poly(cv, [(cx - 392, top_y), (cx - 268, top_y), (cx - 216, 1846),
-              (cx - 316, 1846)], sd.shade(CREAM, 0.9))
-    poly(cv, [(cx + 268, top_y), (cx + 392, top_y), (cx + 316, 1846),
-              (cx + 216, 1846)], sd.shade(CREAM, 0.86))
-    # teal band + red pinstripe around the cup
-    poly(cv, [(cx - 362, 1696), (cx + 362, 1696), (cx + 340, 1796),
-              (cx - 340, 1796)], TEAL)
-    poly(cv, [(cx - 370, 1664), (cx + 370, 1664), (cx + 366, 1696),
-              (cx - 366, 1696)], RED)
-    # tiny crescent moon printed on the band
-    ell(cv, cx, 1746, 42, 42, MOON)
-    ell(cv, cx + 22, 1732, 36, 36, TEAL)
-    sd.sparkle(cv, cx - 150, 1746, 17, MOON)
-    sd.sparkle(cv, cx + 150, 1746, 17, MOON)
-    # handle on the right
-    arc(cv, cx + 452, 1706, 118, 138, -78, 78, CREAM, 62)
-    arc(cv, cx + 452, 1706, 118, 138, -78, 78, sd.shade(CREAM, 0.88), 26)
-    # coffee surface
-    ell(cv, cx, top_y, 392, 122, COFFEE_DARK)
-    ell(cv, cx, top_y - 6, 372, 112, COFFEE)
-    # foam swirls around the edge
-    arc(cv, cx, top_y - 6, 322, 92, 150, 330, FOAM, 17)
-    arc(cv, cx, top_y - 6, 322, 92, -30, 60, FOAM, 17)
-    arc(cv, cx, top_y - 6, 262, 72, 190, 300, sd.tint(COFFEE, 0.35), 13)
-    # --- the latte art: a tiny sleeping owl face in foam
-    fx, fy = cx - 8, top_y - 10
-    poly(cv, [(fx - 150, fy - 34), (fx - 196, fy - 96), (fx - 84, fy - 66)],
-         FOAM)
-    poly(cv, [(fx + 150, fy - 34), (fx + 196, fy - 96), (fx + 84, fy - 66)],
-         FOAM)
-    ell(cv, fx, fy, 168, 82, FOAM)
-    ell(cv, fx - 72, fy - 6, 76, 52, sd.tint(FOAM, 0.35))
-    ell(cv, fx + 72, fy - 6, 76, 52, sd.tint(FOAM, 0.35))
-    # both foam eyes closed in happy sleepy arcs
-    arc(cv, fx - 72, fy - 22, 46, 34, 20, 160, COFFEE_DARK, 15)
-    arc(cv, fx + 72, fy - 22, 46, 34, 20, 160, COFFEE_DARK, 15)
-    # tiny foam beak + blush dots + a foam Z beside the head
-    poly(cv, [(fx - 26, fy + 16), (fx + 26, fy + 16), (fx, fy + 46)],
-         (214, 150, 84))
-    ell(cv, fx - 122, fy + 30, 22, 13, (238, 178, 140))
-    ell(cv, fx + 122, fy + 30, 22, 13, (238, 178, 140))
-    draw_text(cv, "Z", fx + 262, fy - 44, 11, FOAM)
-    # a small foam heart that gave up and fell sideways
-    rot(cv, fx - 268, fy + 26, 34, 26, 38, FOAM)
-    rot(cv, fx - 238, fy + 2, 30, 24, 38, FOAM)
-    poly(cv, [(fx - 296, fy + 22), (fx - 220, fy - 16), (fx - 232, fy + 58)],
-         FOAM)
-    return cx, top_y
-
-
-def draw_pouring_wing(cv, cup_cx, cup_top):
-    """Right wing holding the milk pitcher; a wobbly sleepy pour."""
-    # wing reaching from the body across to the pitcher
-    rot(cv, 1196, 1246, 300, 108, 18, OWL_BROWN, outline=OWL_DEEP, ow=9)
-    rot(cv, 1196, 1228, 258, 76, 18, sd.tint(OWL_BROWN, 0.12))
+    # ---------------- the owl, hanging upside down ----------------
+    # legs + gripping toes
+    for fx in (884, 1164):
+        cv.line(fx, 470, fx, 352, 44, OWL_DARK)
+        for toe in (-52, 0, 52):
+            cv.arc(fx + toe, 352, 34, 40, math.pi * 0.95, math.pi * 2.05,
+                   26, ORANGE)
+    # limp left wing (behind body)
+    cv.rot_ellipse(588, 920, 138, 380, 14, OWL_DARK)
+    cv.rot_ellipse(588, 920, 96, 320, 14, OWL)
     for i in range(4):
-        t = i / 3.0
-        arc(cv, 1030 + t * 300, 1188 + t * 96, 58, 40, 200, 330,
-            OWL_DARK, 10)
-    # milk pitcher, tilted, above the cup
-    px, py = 1330, 1246
-    poly(cv, [(px - 118, py - 108), (px + 128, py - 140), (px + 96, py + 128),
-              (px - 84, py + 128)], METAL)
-    poly(cv, [(px - 118, py - 108), (px - 44, py - 118), (px - 30, py + 128),
-              (px - 84, py + 128)], sd.tint(METAL, 0.35))
-    poly(cv, [(px + 62, py - 130), (px + 128, py - 140), (px + 96, py + 128),
-              (px + 44, py + 128)], METAL_DARK)
-    ell(cv, px + 4, py - 122, 122, 34, sd.tint(METAL, 0.45))
-    ell(cv, px + 4, py - 124, 100, 26, FOAM)
-    # spout lip pointing at the cup + handle
-    poly(cv, [(px + 96, py - 128), (px + 196, py - 84), (px + 110, py - 52)],
-         METAL)
-    arc(cv, px - 152, py + 6, 62, 92, 96, 264, METAL_DARK, 26)
-    # wing-tip feathers gripping the pitcher
-    for ang in (-30, -6, 18, 42):
-        th = math.radians(ang)
-        line(cv, px - 96, py + 92, px - 96 + math.cos(th) * 104,
-             py + 92 + math.sin(th) * 104, OWL_DARK, 28)
-    ell(cv, px - 96, py + 92, 54, 54, OWL_BROWN)
-    # the wobbly milk stream: it wavers because he is half asleep
-    sx, sy = px + 188, py - 76
-    tx, ty = cup_cx + 128, cup_top - 66
-    sd.bezier(cv, (sx, sy), (sx + 74, sy + 130), (tx - 96, ty - 150),
-              (tx, ty), FOAM, 30)
-    sd.bezier(cv, (sx, sy), (sx + 74, sy + 130), (tx - 96, ty - 150),
-              (tx, ty), PAPER, 15)
-    # stray droplets + a splash crown where the stream lands
-    for dx, dy, r in [(64, 120, 15), (-38, 210, 12), (88, 262, 11),
-                      (-70, 320, 10)]:
-        ell(cv, sx + dx, sy + dy, r, r + 6, FOAM)
-    for ang in (-130, -95, -60, -25):
-        th = math.radians(ang)
-        line(cv, tx, ty, tx + math.cos(th) * 62, ty + math.sin(th) * 62,
-             FOAM, 13)
-    ell(cv, tx, ty + 8, 58, 18, FOAM)
-    # steam curls rising off the cup, one shaped like a sleepy swirl
-    for sx2, sway in [(cup_cx - 210, -60), (cup_cx + 30, 70),
-                      (cup_cx + 250, -46)]:
-        sd.bezier(cv, (sx2, cup_top - 120), (sx2 + sway, cup_top - 240),
-                  (sx2 - sway, cup_top - 340), (sx2 + sway * 0.5,
-                                                 cup_top - 452),
-                  (240, 244, 240), 17)
+        cv.line(540 + i * 34, 1080, 520 + i * 34, 1240, 12, OWL_DEEP)
+    # body
+    cv.rot_ellipse(1024, 800, 438, 512, -4, OWL_DARK)
+    cv.rot_ellipse(1024, 792, 414, 488, -4, OWL)
+    for i in range(26):  # feather scallops on the shoulders
+        a = math.radians(200 + i * 5.6)
+        cv.arc(1024 + 372 * math.cos(a), 800 + 448 * math.sin(a),
+               34, 26, 0.15, math.pi - 0.15, 9, OWL_DARK)
+    # belly + apron (hanging toward his head, as aprons do upside down)
+    cv.ellipse(1024, 800, 302, 392, BELLY)
+    cv.polygon([(796, 540), (1252, 540), (1352, 1096), (696, 1096)], APRON)
+    cv.polygon([(796, 540), (1252, 540), (1284, 760), (764, 760)], APRON_DARK)
+    cv.line(796, 540, 696, 1096, 14, APRON_DARK)
+    cv.line(1252, 540, 1352, 1096, 14, APRON_DARK)
+    cv.rrect(920, 940, 1128, 1064, 20, APRON_DARK)      # pocket
+    cv.line(920, 972, 1128, 972, 10, GOLD)
+    bean(cv, 1024, 1018, 30)
+    # FIRST DAY name tag, pinned upright so customers can read it
+    cv.rrect(786, 616, 1262, 836, 26, PAPER)
+    cv.ellipse(1024, 644, 16, 16, GOLD)
+    text(cv, "FIRST", 1024, 706, 11, INK)
+    text(cv, "DAY", 1024, 792, 11, APRON)
+
+    # head (at the bottom -- he is upside down)
+    cv.ellipse(1024, 1172, 356, 336, OWL_DARK)
+    cv.ellipse(1024, 1164, 334, 314, OWL)
+    # ear tufts pointing down
+    cv.polygon([(742, 1330), (588, 1568), (858, 1446)], OWL_DARK)
+    cv.polygon([(1306, 1330), (1460, 1568), (1190, 1446)], OWL_DARK)
+    cv.polygon([(756, 1352), (648, 1518), (842, 1432)], OWL)
+    cv.polygon([(1292, 1352), (1400, 1518), (1206, 1432)], OWL)
+    # face disc
+    cv.ellipse(1024, 1172, 288, 262, FACE)
+    cv.ellipse(880, 1086, 128, 118, PAPER, alpha=160)
+    cv.ellipse(1168, 1086, 128, 118, PAPER, alpha=160)
+    # beak ABOVE the eyes: the upside-down tell
+    cv.polygon([(1024, 1006), (1092, 1140), (956, 1140)], ORANGE)
+    cv.polygon([(1024, 1006), (1062, 1104), (986, 1104)], GOLD)
+    # shut, contented eyes with heavy bags
+    for ex in (876, 1172):
+        cv.arc(ex, 1232, 92, 62, math.pi * 0.08, math.pi * 0.92, 30, INK)
+        cv.arc(ex, 1286, 78, 44, math.pi * 0.15, math.pi * 0.85, 12,
+               (196, 150, 116))
+        for lx in (-64, 0, 64):
+            cv.line(ex + lx, 1288, ex + lx * 1.15, 1324, 11, INK)
+    # blush + tiny sleeping smile under the eyes
+    cv.ellipse(796, 1306, 62, 36, BLUSH, alpha=190)
+    cv.ellipse(1252, 1306, 62, 36, BLUSH, alpha=190)
+    cv.arc(1024, 1336, 44, 30, math.pi * 1.12, math.pi * 1.88, 14, OWL_DEEP)
+    # Zzz drifting up past his head
+    text(cv, "Z", 1436, 1010, 9, SLEEP_BLUE)
+    text(cv, "Z", 1524, 900, 13, SLEEP_BLUE)
+    text(cv, "Z", 1636, 760, 18, SLEEP_BLUE)
+
+    # right wing reaching down to the pitcher, still pouring asleep
+    cv.rot_ellipse(1418, 1046, 142, 392, -46, OWL_DARK)
+    cv.rot_ellipse(1418, 1046, 104, 340, -46, OWL)
+    for i in range(4):
+        cv.line(1560 + i * 30, 1246 - i * 18, 1636 + i * 26, 1336 - i * 14,
+                12, OWL_DEEP)
+
+    # counter
+    cv.rect(0, 1612, W - 1, H - 1, WOOD_FRONT if False else (112, 70, 42))
+    cv.rect(0, 1612, W - 1, 1684, WOOD_LIGHT)
+    cv.rect(0, 1684, W - 1, 1700, WOOD_DARK)
+    for i in range(7):
+        cv.line(60 + i * 300, 1760, 240 + i * 300, 1760, 10, WOOD_DARK)
+        cv.line(120 + i * 300, 1900, 300 + i * 300, 1900, 10, WOOD_DARK)
+
+    # ringing alarm clock, 5am, left on the counter
+    for bx in (216, 404):
+        cv.ellipse(bx, 1408, 62, 44, GOLD)
+        cv.line(310, 1460, bx, 1428, 16, METAL_DARK)
+    cv.ellipse(310, 1532, 142, 142, APRON)
+    cv.ellipse(310, 1532, 118, 118, PAPER)
+    for i in range(12):
+        a = i * math.pi / 6
+        cv.ellipse(310 + 96 * math.cos(a), 1532 + 96 * math.sin(a),
+                   9, 9, INK)
+    cv.line(310, 1532, 310, 1446, 18, INK)                    # minute: 12
+    cv.line(310, 1532, 376, 1572, 22, INK)                    # hour: 5
+    cv.ellipse(310, 1532, 18, 18, APRON)
+    cv.line(238, 1652, 204, 1712, 20, METAL_DARK)
+    cv.line(382, 1652, 416, 1712, 20, METAL_DARK)
+    for r in (176, 214):
+        cv.arc(310, 1532, r, r, math.pi * 1.18, math.pi * 1.52, 13, GOLD)
+        cv.arc(310, 1532, r, r, math.pi * 1.48, math.pi * 1.82, 13, GOLD)
+
+    # croissant on a plate, right
+    cv.ellipse(1746, 1696, 216, 52, PAPER)
+    cv.ellipse(1746, 1686, 176, 40, CREAM)
+    for i, (dx, rx) in enumerate(((-128, 62), (-64, 84), (0, 96),
+                                  (64, 84), (128, 62))):
+        cv.ellipse(1746 + dx, 1648 - (26 if i in (1, 3) else 0) -
+                   (40 if i == 2 else 0), rx, 58, (214, 150, 78))
+        cv.arc(1746 + dx, 1648, rx - 18, 40, math.pi * 1.1, math.pi * 1.9,
+               10, (172, 108, 50))
+
+    # ---------------- the oversized cup + moon latte art ----------------
+    cv.ellipse(1024, 1948, 640, 96, INK, alpha=70)           # shadow
+    cv.ellipse(1024, 1928, 612, 104, PAPER)                  # saucer
+    cv.ellipse(1024, 1916, 500, 82, CREAM)
+    cv.arc(1568, 1748, 128, 148, -1.25, 1.25, 52, TEAL_DARK)  # handle
+    cv.polygon([(528, 1572), (1520, 1572), (1416, 1908), (632, 1908)], TEAL)
+    cv.polygon([(528, 1572), (760, 1572), (700, 1908), (632, 1908)],
+               TEAL_DARK)
+    cv.ellipse(1024, 1572, 496, 118, PAPER)                  # rim
+    cv.ellipse(1024, 1572, 452, 100, COFFEE)                 # coffee
+    cv.ellipse(1024, 1566, 420, 88, COFFEE_DARK)
+    # crescent moon in foam, with stars and a tiny Z
+    cv.ellipse(946, 1568, 150, 66, FOAM)
+    cv.ellipse(1006, 1552, 128, 58, COFFEE_DARK)
+    star(cv, 1186, 1546, 34, FOAM)
+    star(cv, 1268, 1596, 24, FOAM)
+    star(cv, 1124, 1612, 20, FOAM)
+    text(cv, "Z", 1330, 1536, 6, FOAM)
+    cv.arc(1024, 1572, 452, 100, math.pi * 0.06, math.pi * 0.94, 10, FOAM)
+
+    # steel pitcher in his wingtip, tilted mid-pour
+    cv.polygon([(1466, 1216), (1732, 1306), (1668, 1524), (1428, 1452)],
+               METAL)
+    cv.polygon([(1466, 1216), (1560, 1250), (1500, 1480), (1428, 1452)],
+               METAL_DARK)
+    cv.polygon([(1466, 1216), (1732, 1306), (1706, 1362), (1448, 1280)],
+               (214, 222, 226))
+    cv.arc(1748, 1396, 74, 96, -1.2, 1.2, 26, METAL_DARK)     # handle
+    cv.polygon([(1466, 1216), (1388, 1306), (1460, 1330)], METAL)  # spout
+    # wobbly milk stream down into the moon
+    pts = [(1412, 1318), (1366, 1396), (1338, 1468), (1296, 1536)]
+    for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
+        cv.line(x1, y1, x2, y2, 26, FOAM)
+    cv.ellipse(1296, 1546, 34, 16, FOAM)
+    cv.ellipse(1352, 1436, 13, 18, FOAM)
+    cv.ellipse(1318, 1500, 10, 14, FOAM)
+
+    # steam curls rising past his sleeping face
+    for sx, ph in ((700, 0.0), (820, 1.6)):
+        for i in range(26):
+            t = i / 25
+            x = sx + 44 * math.sin(ph + t * 5.2)
+            y = 1460 - t * 330
+            cv.ellipse(x, y, 17 - t * 7, 17 - t * 7, PAPER, alpha=110)
+
+    # scattered beans + a spoon on the counter
+    for bx, by, deg in ((420, 1820, 24), (512, 1888, -38), (356, 1924, 70),
+                        (1608, 1864, -20), (1696, 1932, 44), (1544, 1960, 8)):
+        bean(cv, bx, by, deg)
+    cv.line(1620, 1788, 1788, 1868, 20, METAL)
+    cv.rot_ellipse(1818, 1882, 52, 34, 28, METAL)
 
 
-def draw_foreground_props(cv):
-    # croissant on a plate, bottom left
-    sd.soft_shadow(cv, 330, 1876, 270, 52, 18, 12, (52, 32, 18), 0.42,
-                   lambda y: sd.mix(WOOD_FRONT, WOOD_DARK, 0.4))
-    ell(cv, 330, 1856, 286, 82, sd.shade(CREAM, 0.84), outline=TEAL_DARK,
-        ow=7)
-    ell(cv, 330, 1844, 286, 78, CREAM)
-    for i, (dx, s) in enumerate([(-150, 0.72), (-78, 0.92), (0, 1.0),
-                                 (78, 0.92), (150, 0.72)]):
-        rot(cv, 330 + dx, 1808 - (26 if i in (0, 4) else 0),
-            76 * s, 62 * s, (i - 2) * 16, (222, 158, 84),
-            outline=(168, 104, 48), ow=6)
-        arc(cv, 330 + dx, 1796 - (26 if i in (0, 4) else 0), 44 * s, 36 * s,
-            200, 330, (186, 122, 60), 9)
-    # spoon beside the plate
-    line(cv, 612, 1906, 724, 1826, METAL, 20)
-    rot(cv, 752, 1808, 46, 32, -36, METAL, outline=METAL_DARK, ow=5)
-    # sugar cubes + scattered coffee beans on the counter
-    for cx, cy, ang in [(820, 1888, 8), (892, 1912, -10), (856, 1846, 16)]:
-        rot(cv, cx, cy, 42, 42, ang, PAPER, outline=(206, 196, 178), ow=6)
-    rng = sd.LCG(777)
-    for _ in range(26):
-        x = rng.randint(90, 1960)
-        y = rng.randint(1576, 1996)
-        if 880 < x < 1960 and y > 1460:
-            continue  # keep the big cup's saucer clear
-        if x < 700 and y > 1700:
-            continue  # keep the croissant plate clear
-        bean(cv, x, y, rng.randint(0, 179), rng.uniform(0.7, 1.05))
-    # milk carton waiting its turn, far left on the counter top
-    poly(cv, [(96, 1330), (196, 1282), (296, 1330), (296, 1506),
-              (96, 1506)], PAPER)
-    poly(cv, [(96, 1330), (196, 1282), (296, 1330)], TEAL)
-    poly(cv, [(96, 1406), (296, 1406), (296, 1506), (96, 1506)],
-         sd.tint(TEAL, 0.25))
-    ell(cv, 196, 1456, 44, 44, PAPER)
-    ell(cv, 182, 1444, 12, 16, INK)
-    ell(cv, 212, 1444, 12, 16, INK)
-    arc(cv, 196, 1462, 24, 18, 20, 160, INK, 8)
-    # stack of takeaway cups, far right
-    for i in range(3):
-        y = 1368 - i * 74
-        poly(cv, [(1908, y), (2004, y), (1988, y + 108), (1924, y + 108)],
-             PAPER if i % 2 == 0 else sd.shade(PAPER, 0.92))
-        rrect(cv, 1900, y - 18, 2012, y + 8, 10, TEAL_DARK)
+# ---------------------------------------------------------------- output
+def downsample(cv):
+    """2048x2048 -> 1024x1024 by 2x2 box average."""
+    out = bytearray(1024 * 1024 * 3)
+    src = cv.px
+    for y in range(1024):
+        r0 = (2 * y) * W * 3
+        r1 = r0 + W * 3
+        o = y * 1024 * 3
+        for x in range(1024):
+            i0 = r0 + x * 6
+            i1 = r1 + x * 6
+            j = o + x * 3
+            out[j] = (src[i0] + src[i0 + 3] + src[i1] + src[i1 + 3]) >> 2
+            out[j + 1] = (src[i0 + 1] + src[i0 + 4] +
+                          src[i1 + 1] + src[i1 + 4]) >> 2
+            out[j + 2] = (src[i0 + 2] + src[i0 + 5] +
+                          src[i1 + 2] + src[i1 + 5]) >> 2
+    return bytes(out)
 
 
-def draw_solid_text(cv, text, cx, cy, cell, color, shadow=None):
-    """Solid block letters (badge + Zzz) that stay readable as thumbnails.
+def write_png(path, rgb, w=1024, h=1024):
+    raw = bytearray()
+    for y in range(h):
+        raw.append(0)
+        raw += rgb[y * w * 3:(y + 1) * w * 3]
 
-    The dotted draw_text suits chalk on the menu board, but the two
-    story beats -- FIRST DAY and the drifting Zzz -- need solid strokes.
-    """
-    width = len(text) * 6 * cell - cell
-    x_start = cx - width / 2.0
-    y_start = cy - 7 * cell / 2.0
-    passes = [(shadow, cell * 0.32, cell * 0.32)] if shadow else []
-    passes.append((color, 0, 0))
-    for col, dx, dy in passes:
-        for i, ch in enumerate(text):
-            glyph = FONT[ch]
-            gx = x_start + i * 6 * cell + dx
-            for row_i, row in enumerate(glyph):
-                for col_i, bit in enumerate(row):
-                    if bit == "1":
-                        x = gx + col_i * cell
-                        y = y_start + row_i * cell + dy
-                        cv.rect(int(x), int(y), int(x + cell),
-                                int(y + cell), col)
+    def chunk(tag, data):
+        c = struct.pack(">I", len(data)) + tag + data
+        return c + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
 
-
-def draw_name_tag(cv):
-    """Big FIRST DAY badge pinned to the apron -- the story in two words.
-
-    Drawn last, in front of both wings, wide enough that the solid
-    lettering fits inside the badge with margin on every side.
-    """
-    cx, cy = 880, 1258
-    rrect(cv, cx - 330, cy - 82, cx + 330, cy + 82, 36, PAPER,
-          outline=INK, ow=10)
-    rrect(cv, cx - 330, cy - 82, cx + 330, cy - 32, 32, RED)
-    cv.rect(cx - 330, cy - 66, cx + 330, cy - 32, RED)
-    ell(cv, cx - 286, cy - 57, 15, 15, GOLD, outline=sd.shade(GOLD, 0.65),
-        ow=4)
-    ell(cv, cx + 286, cy - 57, 15, 15, GOLD, outline=sd.shade(GOLD, 0.65),
-        ow=4)
-    draw_solid_text(cv, "FIRST DAY", cx, cy + 28, 11, INK)
-
-
-def draw_sleepy_zzz(cv):
-    """Zzz drifting up-left across the dawn window, away from the menu.
-
-    Deep teal on the peach sunrise stays readable, and the trail no
-    longer crosses the chalkboard or the shelf.
-    """
-    for cx, cy, cell in [(492, 492, 13), (390, 350, 19), (250, 190, 26)]:
-        draw_solid_text(cv, "Z", cx, cy, cell, TEAL_DARK, shadow=CREAM)
+    png = (b"\x89PNG\r\n\x1a\n"
+           + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(bytes(raw), 9))
+           + chunk(b"IEND", b""))
+    with open(path, "wb") as f:
+        f.write(png)
+    return len(png)
 
 
 def main():
-    cv = sd.Canvas(W, H, WALL_BOT)
-    draw_background(cv)
-    draw_espresso_machine(cv)
-    draw_owl_body(cv)
-    draw_owl_head(cv)
-    draw_sleepy_zzz(cv)
-    draw_counter(cv)
-    # foreground props first so the ringing alarm clock (drawn with the
-    # left wing) sits in front of the milk carton, not behind it
-    draw_foreground_props(cv)
-    draw_left_wing_and_alarm(cv)
-    cup_cx, cup_top = draw_big_cup(cv)
-    draw_pouring_wing(cv, cup_cx, cup_top)
-    draw_name_tag(cv)
-    # gentle paper grain over everything, then a few warm sparkles
-    sd.speckle(cv, 0, 0, W, H, 3600,
-               [(255, 244, 222), (70, 48, 34), (240, 220, 190)],
-               seed=20261220, rmin=1, rmax=2)
-    for sx, sy, s in [(1246, 880, 22), (640, 420, 18), (1860, 760, 20),
-                      (430, 1180, 16)]:
-        sd.sparkle(cv, sx, sy, s, (255, 236, 190))
-
-    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR")
-    if not out_dir:
-        if os.path.isdir("/output") and os.access("/output", os.W_OK):
-            out_dir = "/output"
-        else:
-            out_dir = os.path.join(
-                os.path.dirname(os.path.abspath(__file__)), "output")
-    os.makedirs(out_dir, exist_ok=True)
-    sd.save(cv, os.path.join(out_dir, "entry.png"), 1024, 1024)
+    cv = Canvas(W, H)
+    draw(cv)
+    rgb = downsample(cv)
+    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
+    try:
+        os.makedirs(out_dir, exist_ok=True)
+    except OSError:
+        out_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "output")
+        os.makedirs(out_dir, exist_ok=True)
+    path = os.path.join(out_dir, "entry.png")
+    size = write_png(path, rgb)
+    print("wrote %s (%d bytes, 1024x1024)" % (path, size))
 
 
 if __name__ == "__main__":

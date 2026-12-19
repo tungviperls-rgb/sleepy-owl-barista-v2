@@ -5,29 +5,25 @@
 
 ## About this entry
 
-It is five in the morning, the sun is barely up, the moon has not
-quite left, and a young owl has just started his very first shift
-behind the counter of a small neighbourhood cafe. Owls are supposed
-to be asleep at this hour, and it shows: one eye is shut completely,
-the other is losing its fight against a very heavy eyelid, dark
-bags hang under both, his cap is sliding sideways as his head nods,
-and a little trail of Zzz drifts up past the dawn window. A ringing
-alarm clock on the counter, a chalk menu board, shelves of mugs and
-jars, string lights and a chunky espresso machine set the scene.
+Version 3. It is 5am, the alarm clock is ringing, the moon has not
+quite left the dawn window, and the young owl barista has fallen
+asleep on his very first shift -- the owl way. He hangs upside down
+from his perch above the counter, toes gripping the branch, cap hung
+up beside him, apron and FIRST DAY name tag dangling toward his
+head. His eyes are shut, his beak sits above them, his ear tufts
+point at the floor, and a trail of Zzz drifts up past the chalk menu.
 
-The punchline sits in the oversized cup in the foreground. He is
-pouring steamed milk from a steel pitcher with a wobbly, half-asleep
-stream, and his first ever attempt at latte art has come out as a
-tiny sleeping owl face in the foam — closed eyes, little beak,
-blushing cheeks, and its own small Z floating beside it. He did not
-pour a heart. He poured himself.
+One wing never got the message. It is still pouring steamed milk
+from a steel pitcher into the oversized cup below his head, and his
+first ever latte art has come out as a crescent moon with stars and
+a tiny Z in the foam -- the night sky he would rather be sleeping
+under. He did not pour a heart. He poured bedtime.
 
-The picture is drawn entirely with the Python standard library. A
-small bundled toolkit (`stdlib_draw.py`) provides span-filled shapes,
-gradients, soft shadows, fur strokes and a hand-rolled PNG encoder,
-so the scene renders on a 2048x2048 canvas and is downsampled to a
-1024x1024 `entry.png` with no third-party packages, no image assets
-and no network access. The output is deterministic: every run
+The picture is drawn entirely with the Python standard library in a
+single `main.py`: span-filled shapes, gradients, a 5x7 bitmap font
+and a hand-rolled PNG encoder render the scene on a 2048x2048 canvas
+and downsample it to a 1024x1024 `entry.png`. No third-party
+packages, no image assets, no network. Deterministic: every run
 produces byte-identical bytes.
 
 ## Run it
@@ -36,10 +32,8 @@ produces byte-identical bytes.
 python3 main.py
 ```
 
-This writes `entry.png` (1024x1024) into `$MAKEFUN_OUTPUT_DIR` when
-that variable is set, otherwise into `/output` when available, and
-otherwise into an `output/` folder next to `main.py`. It also works
-under the restricted interpreter flags used by automated graders:
+This writes `entry.png` (1024x1024) into `$MAKEFUN_OUTPUT_DIR`,
+defaulting to `/output`. It also works under restricted flags:
 
 ```sh
 python3 -S -P -s main.py
@@ -47,9 +41,8 @@ python3 -S -P -s main.py
 
 ## Files
 
-- `main.py` — the scene: cafe interior, the sleepy owl, the pour,
-  and the latte-art payoff.
-- `stdlib_draw.py` — the pure-stdlib drawing toolkit it builds on.
+- `main.py` — the whole scene and the pure-stdlib drawing toolkit.
+- `variants.md` — the 14 internal concepts scored before building.
 - `LICENSE` — MIT license.
 - `.makefun/owner.json` — make.fun ownership record.
 
